@@ -14,7 +14,7 @@ export const Home = () => {
     const horasAhorradas = tareasIA.reduce((acc, t) => acc + (t.manualHoras - t.iaHoras), 0);
 
     const resumen = [
-        { value: strategicObjectives.length, label: 'objetivos' },
+        { value: strategicObjectives.length, label: 'objetivos 2027' },
         { value: totalIniciativas, label: 'iniciativas' },
         { value: personasActivas, label: 'personas activas', title: 'Suma por plataforma del periodo' },
         { value: `${horasAhorradas} h`, label: 'ahorradas con IA', accent: true }
@@ -34,7 +34,7 @@ export const Home = () => {
 
                 <p className="max-w-md text-base leading-relaxed text-muted text-pretty">
                     Informe de objetivos, avances, operación y costos del área. Cinco plataformas,
-                    ocho objetivos estratégicos, un equipo.
+                    {strategicObjectives.length} objetivos estratégicos para 2027, un equipo.
                 </p>
 
                 <div className="flex items-center gap-3.5">

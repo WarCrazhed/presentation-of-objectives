@@ -1,9 +1,17 @@
 import { Fragment, useState } from 'react';
 import { MONTHS, strategicObjectives } from '../data/objectives';
+import { ChevronDown } from '../components/icons';
 import { FootNote, SearchField, SlideHeader, Stat, StatStrip } from '../components/ui';
 
 export const StrategicObjective = () => {
     const [query, setQuery] = useState('');
+    // Objetivos desplegados. Cerrados de inicio; al buscar se abren todos.
+    const [abiertos, setAbiertos] = useState(() => new Set());
+    const toggleObjetivo = (id) => setAbiertos((prev) => {
+        const next = new Set(prev);
+        if (next.has(id)) next.delete(id); else next.add(id);
+        return next;
+    });
 
     const isMonthActive = (initiativeMeses, monthIndex) => {
         return initiativeMeses?.includes(monthIndex) || false;
@@ -34,7 +42,7 @@ export const StrategicObjective = () => {
                 number="03"
                 eyebrow="objetivos"
                 title="Objetivos estratégicos"
-                description="Objetivos e iniciativas del departamento de Funcionalidad Tecnológica y los meses comprometidos."
+                description="Objetivos e iniciativas 2027 del departamento de Funcionalidad Tecnológica y los meses comprometidos."
             >
                 <div className="flex flex-col items-start gap-2 md:items-end">
                     <SearchField
@@ -79,22 +87,41 @@ export const StrategicObjective = () => {
                                 </td>
                             </tr>
                         )}
-                        {filteredObjectives.map((objective) => (
+                        {filteredObjectives.map((objective) => {
+                            const abierto = Boolean(q) || abiertos.has(objective.id);
+                            // Meses en que el objetivo tiene alguna iniciativa: resumen visible aun cerrado.
+                            const mesesObjetivo = new Set(objective.initiatives.flatMap((it) => it.meses ?? []));
+                            return (
                             <Fragment key={objective.id}>
                                 <tr className="bg-panel-2">
-                                    <td className="border-y border-line px-4 py-2" colSpan={16}>
-                                        <span className="num mr-2 text-[11px] text-accent">{objective.id}</span>
-                                        <span className="text-xs font-semibold">{objective.name}</span>
-                                        <span className="ml-2 text-[11px] text-dim">{objective.description}</span>
+                                    <td className="border-y border-line p-0" colSpan={4}>
+                                        <button
+                                            type="button"
+                                            onClick={() => toggleObjetivo(objective.id)}
+                                            aria-expanded={abierto}
+                                            disabled={Boolean(q)}
+                                            className="flex w-full items-baseline gap-2 px-4 py-2 text-left transition-colors hover:bg-panel enabled:cursor-pointer"
+                                        >
+                                            <ChevronDown className={`size-3.5 shrink-0 self-center text-dim transition-transform ${abierto ? '' : '-rotate-90'}`} />
+                                            <span className="num text-[11px] text-accent">{objective.id}</span>
+                                            <span className="text-xs font-semibold">{objective.name}</span>
+                                            <span className="num text-[11px] text-faint">{objective.initiatives.length}</span>
+                                            <span className="text-[11px] text-dim">{objective.description}</span>
+                                        </button>
                                     </td>
+                                    {MONTHS.map((_, index) => (
+                                        <td key={index} className="border-y border-line px-0.5 py-2">
+                                            <span className={`block h-1.5 rounded-[2px] ${mesesObjetivo.has(index) ? 'bg-accent-soft' : 'bg-cell'}`} />
+                                        </td>
+                                    ))}
                                 </tr>
 
-                                {objective.initiatives.map((initiative) => {
+                                {abierto && objective.initiatives.map((initiative) => {
                                     const done = initiative.avance === 1;
                                     const pct = initiative.avance == null ? null : Math.round(initiative.avance * 100);
                                     return (
                                         <tr key={initiative.id} className="border-b border-line-soft transition-colors hover:bg-panel-2">
-                                            <td className="py-1.5 pl-7 pr-4 text-xs">
+                                            <td className="py-1.5 pl-7 pr-4 text-xs" title={initiative.detalle || undefined}>
                                                 <span className="num mr-2 text-[11px] text-faint">{initiative.id}</span>
                                                 {initiative.name}
                                             </td>
@@ -115,7 +142,8 @@ export const StrategicObjective = () => {
                                     );
                                 })}
                             </Fragment>
-                        ))}
+                            );
+                        })}
                     </tbody>
                 </table>
             </div>

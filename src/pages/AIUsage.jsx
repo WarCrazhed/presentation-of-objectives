@@ -1,7 +1,7 @@
 import { Fragment, useState } from 'react';
 import { ChevronDown } from '../components/icons';
 import { periodoIA, resumenIAAnterior as ant, tareasIA } from '../data/aiTasks';
-import { Delta, FootNote, SearchField, SlideHeader, Stat, StatStrip } from '../components/ui';
+import { Delta as DeltaBase, FootNote, SearchField, SlideHeader, Stat, StatStrip } from '../components/ui';
 
 // Un tono por categoría, tomado de los tokens de src/index.css (claro y oscuro).
 const CAT_TONE = {
@@ -15,6 +15,9 @@ const CAT_TONE = {
     "Base de Datos": "text-cat-db",
 };
 
+// En esta slide solo se muestran las variaciones que no son a la baja (sin cifras en rojo).
+const Delta = (props) => (props.value < props.prev ? null : <DeltaBase {...props} />);
+
 const CatChip = ({ cat }) => (
     <span className={`inline-flex whitespace-nowrap rounded border border-current/25 bg-current/10 px-2 py-0.5 text-[10px] ${CAT_TONE[cat] ?? 'text-muted'}`}>
         <span className="text-ink/85">{cat}</span>
@@ -23,6 +26,13 @@ const CatChip = ({ cat }) => (
 
 export const AIUsage = () => {
     const [query, setQuery] = useState('');
+    // Plataformas desplegadas en el detalle. Cerradas de inicio; al buscar se abren todas.
+    const [abiertas, setAbiertas] = useState(() => new Set());
+    const toggleGrupo = (p) => setAbiertas((prev) => {
+        const next = new Set(prev);
+        if (next.has(p)) next.delete(p); else next.add(p);
+        return next;
+    });
 
     const totalManual = tareasIA.reduce((acc, t) => acc + t.manualHoras, 0);
     const totalIA = tareasIA.reduce((acc, t) => acc + t.iaHoras, 0);
@@ -98,7 +108,7 @@ export const AIUsage = () => {
                 <Stat
                     label="Equivale a"
                     value={`${Math.round(totalAhorro / 8)} días`}
-                    hint={<>1 día = 8 h · <Delta value={Math.round(totalAhorro / 8)} prev={Math.round(ahorroAnt / 8)} format={(n) => `${n} d`} /></>}
+                    hint={<>1 día = 8 h{totalAhorro >= ahorroAnt && <> · <Delta value={Math.round(totalAhorro / 8)} prev={Math.round(ahorroAnt / 8)} format={(n) => `${n} d`} /></>}</>}
                 />
             </StatStrip>
 
@@ -109,7 +119,7 @@ export const AIUsage = () => {
                     <div className="flex items-center gap-3.5 text-[11px] text-dim">
                         <span className="inline-flex items-center gap-1.5"><span className="h-2 w-3.5 rounded-[2px] bg-line" />estimado manual</span>
                         <span className="inline-flex items-center gap-1.5"><span className="h-2 w-3.5 rounded-[2px] bg-accent" />con apoyo de IA</span>
-                        <span className="font-mono">▲▼ ahorro vs {periodoIA.anterior}</span>
+                        <span className="font-mono">▲ ahorro vs {periodoIA.anterior}</span>
                     </div>
                 </div>
                 <div className="flex flex-col gap-2.5">
@@ -158,15 +168,31 @@ export const AIUsage = () => {
                                 </td>
                             </tr>
                         )}
-                        {grupos.map((grupo) => (
+                        {grupos.map((grupo) => {
+                            const abierto = Boolean(q) || abiertas.has(grupo.plataforma);
+                            const gManual = grupo.items.reduce((acc, t) => acc + t.manualHoras, 0);
+                            const gIA = grupo.items.reduce((acc, t) => acc + t.iaHoras, 0);
+                            return (
                             <Fragment key={grupo.plataforma}>
                                 <tr className="bg-panel-2">
-                                    <td className="border-y border-line px-4 py-2" colSpan={6}>
-                                        <span className="text-xs font-semibold">{grupo.plataforma}</span>
-                                        <span className="num ml-2 text-[11px] text-dim">{grupo.items.length}</span>
+                                    <td className="border-y border-line p-0" colSpan={6}>
+                                        <button
+                                            type="button"
+                                            onClick={() => toggleGrupo(grupo.plataforma)}
+                                            aria-expanded={abierto}
+                                            disabled={Boolean(q)}
+                                            className="flex w-full items-center gap-2 px-4 py-2 text-left transition-colors hover:bg-panel enabled:cursor-pointer"
+                                        >
+                                            <ChevronDown className={`size-3.5 shrink-0 text-dim transition-transform ${abierto ? '' : '-rotate-90'}`} />
+                                            <span className="text-xs font-semibold">{grupo.plataforma}</span>
+                                            <span className="num text-[11px] text-dim">{grupo.items.length}</span>
+                                            <span className="num ml-auto text-[11px] text-dim">
+                                                {gManual} h → <span className="text-ink">{gIA} h</span> · <span className="text-accent">−{gManual - gIA} h</span>
+                                            </span>
+                                        </button>
                                     </td>
                                 </tr>
-                                {grupo.items.map((item, i) => {
+                                {abierto && grupo.items.map((item, i) => {
                                     const ahorro = item.manualHoras - item.iaHoras;
                                     const pct = Math.round((ahorro / item.manualHoras) * 100);
                                     return (
@@ -181,7 +207,8 @@ export const AIUsage = () => {
                                     );
                                 })}
                             </Fragment>
-                        ))}
+                            );
+                        })}
                     </tbody>
                     <tfoot>
                         <tr className="bg-panel-2">

@@ -1,15 +1,78 @@
+import { useEffect, useState } from 'react';
 import { Bot, Cloud, Diskette, Mail, Sparkle, Users } from '../components/icons';
 import { Delta, FootNote, SlideHeader, Stat, StatStrip } from '../components/ui';
 
-// Tipo de cambio para los servicios cobrados en dólares (FIX Banxico).
-const USD_MXN = 17.978;
-const USD_MXN_FECHA = '7 oct 2026';
+// Tipo de cambio USD→MXN. Se consulta en vivo al abrir la slide (APIs públicas sin clave, con CORS):
+// primero Frankfurter (referencia del BCE, día hábil), si falla open.er-api. Si las dos fallan,
+// se usa este respaldo fijo (FIX Banxico) y la nota al pie lo dice.
+const USD_MXN_RESPALDO = { valor: 17.978, fecha: '7 oct 2026', fuente: 'FIX Banxico, respaldo sin conexión' };
+
+const FUENTES_TC = [
+    {
+        url: 'https://api.frankfurter.dev/v1/latest?base=USD&symbols=MXN',
+        leer: (d) => ({ valor: d?.rates?.MXN, fecha: d?.date, fuente: 'BCE vía Frankfurter' }),
+    },
+    {
+        url: 'https://open.er-api.com/v6/latest/USD',
+        leer: (d) => ({ valor: d?.rates?.MXN, fecha: d?.time_last_update_utc?.slice(5, 16), fuente: 'ExchangeRate-API' }),
+    },
+];
+
+const useTipoDeCambio = () => {
+    const [tc, setTc] = useState({ ...USD_MXN_RESPALDO, cargando: true });
+    useEffect(() => {
+        const ctrl = new AbortController();
+        (async () => {
+            for (const f of FUENTES_TC) {
+                try {
+                    const res = await fetch(f.url, { signal: ctrl.signal });
+                    if (!res.ok) continue;
+                    const r = f.leer(await res.json());
+                    if (Number.isFinite(r.valor) && r.valor > 0) {
+                        setTc({ ...r, cargando: false });
+                        return;
+                    }
+                } catch (err) {
+                    if (err.name === 'AbortError') return;
+                }
+            }
+            setTc({ ...USD_MXN_RESPALDO, cargando: false });
+        })();
+        return () => ctrl.abort();
+    }, []);
+    return tc;
+};
 
 // Cada concepto trae `prev`: el monto del reporte anterior, en su misma moneda.
 // Al actualizar el mes: pasa `amount` a `prev`, captura el nuevo `amount` y mueve PERIODO.
 const PERIODO = { actual: 'noviembre 2026', anterior: 'octubre 2026' };
 
+// Interruptor accesible para incluir o excluir un concepto de las sumas.
+const Switch = ({ checked, onChange, label }) => (
+    <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        aria-label={label}
+        title={checked ? 'Incluido en la suma' : 'Excluido de la suma'}
+        onClick={onChange}
+        className={`relative inline-flex h-4 w-7 shrink-0 cursor-pointer items-center rounded-full transition-colors ${checked ? 'bg-accent' : 'bg-line'}`}
+    >
+        <span className={`inline-block size-3 rounded-full bg-panel shadow transition-transform ${checked ? 'translate-x-3.5' : 'translate-x-0.5'}`} />
+    </button>
+);
+
 export const OperatingExpenses = () => {
+    const tc = useTipoDeCambio();
+    const USD_MXN = tc.valor;
+    // Conceptos apagados con el switch: dejan de contar en todas las sumas de la slide.
+    const [excluidos, setExcluidos] = useState(() => new Set());
+    const toggleConcepto = (name) => setExcluidos((prev) => {
+        const next = new Set(prev);
+        if (next.has(name)) next.delete(name); else next.add(name);
+        return next;
+    });
+
     const expenses = [
         {
             name: "Servicio en la nube Vultr",
@@ -80,18 +143,21 @@ export const OperatingExpenses = () => {
     const prevMXN = (e) => (e.currency === "USD" ? e.prev * USD_MXN : e.prev);
     const pesos = (n) => `$${money(n)}`;
 
-    const recurrentes = expenses.filter((e) => e.period !== "Único");
-    const unicos = expenses.filter((e) => e.period === "Único");
+    const pct = (n, total) => (total ? (n / total * 100).toFixed(1) : '0.0');
+
+    const incluidos = expenses.filter((e) => !excluidos.has(e.name));
+    const recurrentes = incluidos.filter((e) => e.period !== "Único");
+    const unicos = incluidos.filter((e) => e.period === "Único");
 
     const totalMonthlyMXN = recurrentes.reduce((acc, curr) => acc + toMXN(curr), 0);
     const prevMonthlyMXN = recurrentes.reduce((acc, curr) => acc + prevMXN(curr), 0);
     const totalOneTimeMXN = unicos.reduce((acc, curr) => acc + toMXN(curr), 0);
     const esIA = (e) => e.name.startsWith('Gemini') || e.name.startsWith('Claude');
-    const totalIA = expenses.filter(esIA).reduce((acc, e) => acc + toMXN(e), 0);
-    const prevIA = expenses.filter(esIA).reduce((acc, e) => acc + prevMXN(e), 0);
+    const totalIA = incluidos.filter(esIA).reduce((acc, e) => acc + toMXN(e), 0);
+    const prevIA = incluidos.filter(esIA).reduce((acc, e) => acc + prevMXN(e), 0);
 
-    // Barras de magnitud, un solo tono, ordenadas de mayor a menor.
-    const maxAmount = Math.max(...recurrentes.map(toMXN));
+    // Barras de magnitud, un solo tono, ordenadas de mayor a menor (solo lo activado).
+    const maxAmount = Math.max(0, ...recurrentes.map(toMXN));
     const ranking = [...recurrentes].sort((a, b) => toMXN(b) - toMXN(a));
 
     return (
@@ -112,7 +178,7 @@ export const OperatingExpenses = () => {
                         <Delta value={totalMonthlyMXN} prev={prevMonthlyMXN} format={pesos} invert />
                     </p>
                     <p className="text-xs text-dim">
-                        <span className="num">{recurrentes.length}</span> conceptos recurrentes · {PERIODO.anterior}: <span className="num">{pesos(prevMonthlyMXN)}</span>
+                        <span className="num">{recurrentes.length}</span> conceptos recurrentes{excluidos.size > 0 && <> · <span className="num">{excluidos.size}</span> excluido{excluidos.size === 1 ? '' : 's'}</>} · {PERIODO.anterior}: <span className="num">{pesos(prevMonthlyMXN)}</span>
                     </p>
                 </div>
                 <Stat label="Gasto único" value={`$${money(totalOneTimeMXN)}`} hint={`${unicos.length} concepto`} />
@@ -124,7 +190,7 @@ export const OperatingExpenses = () => {
                 <Stat
                     label="Herramientas IA"
                     value={`$${money(totalIA)}`}
-                    hint={<>{(totalIA / totalMonthlyMXN * 100).toFixed(1)}% del mes · <Delta value={totalIA} prev={prevIA} format={pesos} invert /></>}
+                    hint={<>{pct(totalIA, totalMonthlyMXN)}% del mes · <Delta value={totalIA} prev={prevIA} format={pesos} invert /></>}
                     accent
                 />
             </StatStrip>
@@ -138,10 +204,10 @@ export const OperatingExpenses = () => {
                                 <expense.icon className="size-4 shrink-0 text-accent" />
                                 <span className="truncate text-xs">{expense.name}</span>
                             </div>
-                            <div className="h-3 min-w-[3px] rounded-[3px] bg-accent" style={{ width: `${toMXN(expense) / maxAmount * 100}%` }} />
+                            <div className="h-3 min-w-[3px] rounded-[3px] bg-accent" style={{ width: `${maxAmount ? toMXN(expense) / maxAmount * 100 : 0}%` }} />
                             <div className="num flex items-baseline gap-3 text-[11px] max-sm:col-span-2 max-sm:justify-end">
                                 <span>${money(toMXN(expense))}</span>
-                                <span className="text-dim">{(toMXN(expense) / totalMonthlyMXN * 100).toFixed(1)}%</span>
+                                <span className="text-dim">{pct(toMXN(expense), totalMonthlyMXN)}%</span>
                             </div>
                         </div>
                     ))}
@@ -152,7 +218,8 @@ export const OperatingExpenses = () => {
                 <table className="w-full min-w-[960px] border-collapse">
                     <thead>
                         <tr className="bg-panel-2 font-mono text-[10px] uppercase tracking-wide text-dim">
-                            <th scope="col" className="border-b border-line px-4 py-2 text-left font-normal">Concepto</th>
+                            <th scope="col" className="border-b border-line py-2 pl-4 pr-1 text-left font-normal">Suma</th>
+                            <th scope="col" className="border-b border-line px-2 py-2 text-left font-normal">Concepto</th>
                             <th scope="col" className="border-b border-line px-2 py-2 text-left font-normal">Descripción</th>
                             <th scope="col" className="border-b border-line px-2 py-2 text-left font-normal">Periodicidad</th>
                             <th scope="col" className="border-b border-line px-2 py-2 text-left font-normal">Estado</th>
@@ -161,9 +228,14 @@ export const OperatingExpenses = () => {
                         </tr>
                     </thead>
                     <tbody>
-                        {expenses.map((expense) => (
-                            <tr key={expense.name} className="border-b border-line-soft transition-colors hover:bg-panel-2">
-                                <td className="px-4 py-2">
+                        {expenses.map((expense) => {
+                            const activo = !excluidos.has(expense.name);
+                            return (
+                            <tr key={expense.name} className={`border-b border-line-soft transition-colors hover:bg-panel-2 ${activo ? '' : 'opacity-45'}`}>
+                                <td className="py-2 pl-4 pr-1">
+                                    <Switch checked={activo} onChange={() => toggleConcepto(expense.name)} label={`Incluir ${expense.name} en la suma`} />
+                                </td>
+                                <td className="px-2 py-2">
                                     <span className="flex items-center gap-2.5 text-xs">
                                         <expense.icon className="size-4 shrink-0 text-accent" />
                                         {expense.name}
@@ -179,17 +251,18 @@ export const OperatingExpenses = () => {
                                     <span className="block"><Delta value={toMXN(expense)} prev={prevMXN(expense)} format={pesos} invert /></span>
                                 </td>
                                 <td className="num px-4 py-2 text-right text-xs">
-                                    ${money(toMXN(expense))}
+                                    <span className={activo ? '' : 'line-through'}>${money(toMXN(expense))}</span>
                                     {expense.currency === "USD" && (
-                                        <span className="block text-[10px] text-dim">{money(expense.amount)} USD × {USD_MXN}</span>
+                                        <span className="block text-[10px] text-dim">{money(expense.amount)} USD × {USD_MXN.toFixed(4)}</span>
                                     )}
                                 </td>
                             </tr>
-                        ))}
+                            );
+                        })}
                     </tbody>
                     <tfoot>
                         <tr className="bg-panel-2">
-                            <td className="border-t border-line px-4 py-2.5 text-xs font-semibold" colSpan={4}>Total mensual</td>
+                            <td className="border-t border-line px-4 py-2.5 text-xs font-semibold" colSpan={5}>{excluidos.size ? 'Total mensual (solo lo activado)' : 'Total mensual'}</td>
                             <td className="num border-t border-line px-2 py-2.5 text-right text-xs text-muted">{pesos(prevMonthlyMXN)}</td>
                             <td className="num border-t border-line px-4 py-2.5 text-right text-xs text-accent">${money(totalMonthlyMXN)}</td>
                         </tr>
@@ -197,7 +270,7 @@ export const OperatingExpenses = () => {
                 </table>
             </div>
 
-            <FootNote>montos en mxn · usd convertidos a ${USD_MXN} (fix banxico, {USD_MXN_FECHA}) · el gasto único no suma al total mensual · en gastos, ▲ es más costo</FootNote>
+            <FootNote>montos en mxn · usd convertidos a {tc.cargando ? 'tipo de cambio en consulta…' : <>${USD_MXN.toFixed(4)} ({tc.fuente}, {tc.fecha})</>} · el gasto único no suma al total mensual · los conceptos apagados no entran en ninguna suma · en gastos, ▲ es más costo</FootNote>
         </div>
     );
 };
