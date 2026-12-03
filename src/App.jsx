@@ -76,6 +76,27 @@ export const App = () => {
         }
     }, [currentSlide, slides.length])
 
+    useEffect(() => {
+        if (!isAuthenticated) return
+
+        const handleKeyDown = (event) => {
+            if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+            const tag = event.target?.tagName
+            if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || event.target?.isContentEditable) return
+
+            if (event.key === 'ArrowRight') {
+                event.preventDefault()
+                setCurrentSlide((prev) => Math.min(prev + 1, slides.length - 1))
+            } else if (event.key === 'ArrowLeft') {
+                event.preventDefault()
+                setCurrentSlide((prev) => Math.max(prev - 1, 0))
+            }
+        }
+
+        window.addEventListener('keydown', handleKeyDown)
+        return () => window.removeEventListener('keydown', handleKeyDown)
+    }, [isAuthenticated, slides.length])
+
     if (!isAuthenticated) {
         return (
             <Layout>
